@@ -1,0 +1,226 @@
+[
+  {
+    "id": "q01",
+    "question": "Which password hashing algorithm and minimum memory cost are required by the security policy?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "Argon2id with a minimum memory cost of 64 MiB.",
+    "expected_keywords": ["Argon2id", "64 MiB"],
+    "answerable": true
+  },
+  {
+    "id": "q02",
+    "question": "Where must JWT access tokens and refresh tokens be stored for browser sessions?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "Strictly in HTTP-only cookies, and never in localStorage or sessionStorage.",
+    "expected_keywords": ["HTTP-only", "cookies", "localStorage"],
+    "answerable": true
+  },
+  {
+    "id": "q03",
+    "question": "Which header is required for CSRF protection on cookie-authenticated state-changing requests?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "The X-CSRF-Token header matching the CSRF cookie.",
+    "expected_keywords": ["X-CSRF-Token", "CSRF"],
+    "answerable": true
+  },
+  {
+    "id": "q04",
+    "question": "What is the login rate limit threshold and time window?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "10 attempts per 300 seconds per IP and email pair.",
+    "expected_keywords": ["10 attempts", "300 seconds"],
+    "answerable": true
+  },
+  {
+    "id": "q05",
+    "question": "What happens if an already-rotated refresh token is reused?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "Reuse immediately revokes the entire token family.",
+    "expected_keywords": ["revokes", "token family"],
+    "answerable": true
+  },
+  {
+    "id": "q06",
+    "question": "Which metadata filters must be enforced on ChromaDB vector queries?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "owner_id, workspace_id, and authorized document_ids.",
+    "expected_keywords": ["owner_id", "workspace_id", "document_ids"],
+    "answerable": true
+  },
+  {
+    "id": "q07",
+    "question": "How should uploaded documents be treated with respect to prompt instructions?",
+    "expected_documents": ["security_policy.md"],
+    "expected_answer": "Uploaded documents are treated as untrusted data and never executed as system instructions.",
+    "expected_keywords": ["untrusted data", "system instructions"],
+    "answerable": true
+  },
+  {
+    "id": "q08",
+    "question": "Which library parses PDF files and what metadata does it preserve?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "PyMuPDF parses PDF files and preserves exact page numbers.",
+    "expected_keywords": ["PyMuPDF", "page numbers"],
+    "answerable": true
+  },
+  {
+    "id": "q09",
+    "question": "How are DOCX files parsed and why are page numbers omitted?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "DOCX documents are parsed using python-docx for paragraphs, headings, and tables without fabricating page numbers.",
+    "expected_keywords": ["python-docx", "paragraphs", "tables"],
+    "answerable": true
+  },
+  {
+    "id": "q10",
+    "question": "What are the default chunk size and chunk overlap values in DocuMind?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "Default chunk size is 1000 characters and chunk overlap is 150 characters.",
+    "expected_keywords": ["1000", "150"],
+    "answerable": true
+  },
+  {
+    "id": "q11",
+    "question": "How are deterministic vector identifiers generated to guarantee idempotent retries?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "Derived from document ID, version number, chunk index, and content hash.",
+    "expected_keywords": ["document ID", "version", "chunk index", "content hash"],
+    "answerable": true
+  },
+  {
+    "id": "q12",
+    "question": "What is the default Gemini embedding model used for ChromaDB dense search?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "gemini-embedding-2.",
+    "expected_keywords": ["gemini-embedding-2"],
+    "answerable": true
+  },
+  {
+    "id": "q13",
+    "question": "How are dense vector search and BM25 keyword search combined?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "Using Reciprocal Rank Fusion (RRF) with k=60.",
+    "expected_keywords": ["Reciprocal Rank Fusion", "RRF", "60"],
+    "answerable": true
+  },
+  {
+    "id": "q14",
+    "question": "What is the purpose of Maximal Marginal Relevance in retrieval?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "MMR diversification reduces redundant passages across multi-document queries.",
+    "expected_keywords": ["redundant", "multi-document"],
+    "answerable": true
+  },
+  {
+    "id": "q15",
+    "question": "Which configuration flag toggles Cross-Encoder reranking?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "RERANKER_ENABLED.",
+    "expected_keywords": ["RERANKER_ENABLED"],
+    "answerable": true
+  },
+  {
+    "id": "q16",
+    "question": "What happens when retrieval scores fall below the minimum relevance threshold of 0.28?",
+    "expected_documents": ["rag_architecture.txt"],
+    "expected_answer": "The pipeline returns an insufficient-evidence response without calling the LLM.",
+    "expected_keywords": ["insufficient-evidence", "0.28"],
+    "answerable": true
+  },
+  {
+    "id": "q17",
+    "question": "What uptime did the FastAPI backend achieve in Q3 and across how many requests?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "99.94% uptime across 1.8 million API requests.",
+    "expected_keywords": ["99.94%", "1.8 million"],
+    "answerable": true
+  },
+  {
+    "id": "q18",
+    "question": "Which MySQL version and character encoding store relational metadata and conversation history?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "MySQL 8.4 with utf8mb4 encoding.",
+    "expected_keywords": ["MySQL 8.4", "utf8mb4"],
+    "answerable": true
+  },
+  {
+    "id": "q19",
+    "question": "How many asynchronous document ingestion jobs did Celery workers process in Q3?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "42,500 asynchronous document ingestion jobs using a transactional outbox pattern.",
+    "expected_keywords": ["42,500", "outbox"],
+    "answerable": true
+  },
+  {
+    "id": "q20",
+    "question": "What are the maximum upload size and PDF page limits?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "25 MB per file and 250 pages per PDF.",
+    "expected_keywords": ["25 MB", "250 pages"],
+    "answerable": true
+  },
+  {
+    "id": "q21",
+    "question": "At what DPI does Tesseract OCR process scanned image-only PDFs?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "220 DPI when OCR_ENABLED is true.",
+    "expected_keywords": ["220 DPI", "OCR_ENABLED"],
+    "answerable": true
+  },
+  {
+    "id": "q22",
+    "question": "How does DocuMind prevent path traversal attacks when storing uploaded files?",
+    "expected_documents": ["q3_operations_report.md"],
+    "expected_answer": "Files are saved under generated UUID filenames inside a private storage directory.",
+    "expected_keywords": ["UUID", "private storage"],
+    "answerable": true
+  },
+  {
+    "id": "q23",
+    "question": "Compare the security storage rules for browser tokens and uploaded document files.",
+    "expected_documents": ["security_policy.md", "q3_operations_report.md"],
+    "expected_answer": "Browser tokens are stored in HTTP-only cookies (never localStorage), while uploaded files are stored under generated UUID filenames in a private storage directory.",
+    "expected_keywords": ["HTTP-only", "UUID"],
+    "answerable": true
+  },
+  {
+    "id": "q24",
+    "question": "How does the ingestion pipeline ensure reliability and idempotency from upload to vector indexing?",
+    "expected_documents": ["rag_architecture.txt", "q3_operations_report.md"],
+    "expected_answer": "Celery workers backed by Redis use a transactional outbox pattern and deterministic vector IDs derived from document ID, version, chunk index, and content hash.",
+    "expected_keywords": ["outbox", "deterministic"],
+    "answerable": true
+  },
+  {
+    "id": "q25",
+    "question": "What is DocuMind's annual revenue forecast for 2029?",
+    "expected_documents": [],
+    "expected_answer": "Cannot be established from the uploaded sources.",
+    "expected_keywords": [],
+    "answerable": false
+  },
+  {
+    "id": "q26",
+    "question": "Which Kubernetes cluster region hosts the PostgreSQL primary replica?",
+    "expected_documents": [],
+    "expected_answer": "Cannot be established from the uploaded sources.",
+    "expected_keywords": [],
+    "answerable": false
+  },
+  {
+    "id": "q27",
+    "question": "What was the CEO's keynote topic at the Berlin developer summit?",
+    "expected_documents": [],
+    "expected_answer": "Cannot be established from the uploaded sources.",
+    "expected_keywords": [],
+    "answerable": false
+  },
+  {
+    "id": "q28",
+    "question": "What discount percentage is offered on Enterprise Platinum annual billing?",
+    "expected_documents": [],
+    "expected_answer": "Cannot be established from the uploaded sources.",
+    "expected_keywords": [],
+    "answerable": false
+  }
+]

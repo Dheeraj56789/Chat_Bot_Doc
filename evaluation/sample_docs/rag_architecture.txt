@@ -1,0 +1,14 @@
+DocuMind Retrieval-Augmented Generation Architecture Guide
+
+Section 1: Document Ingestion and Chunking
+Uploaded PDF files are parsed using PyMuPDF to preserve exact page numbers.
+DOCX documents are parsed using python-docx for paragraphs, headings, and tables without fabricating page numbers.
+Text splitting uses LangChain RecursiveCharacterTextSplitter with a default chunk size of 1000 characters and 150 characters of overlap.
+Deterministic vector identifiers are derived from document ID, version number, chunk index, and content hash to guarantee idempotent retries.
+
+Section 2: Hybrid Retrieval and Reranking
+Dense semantic search is performed via ChromaDB HTTP client using Gemini embeddings (default gemini-embedding-2).
+When hybrid retrieval is enabled, BM25 keyword search over relational document chunks is fused with dense search using Reciprocal Rank Fusion (RRF) with k=60.
+Maximal Marginal Relevance (MMR) diversification reduces redundant passages across multi-document queries.
+Optional Cross-Encoder reranking can be toggled via the RERANKER_ENABLED configuration flag.
+If retrieval finds no passage meeting the minimum relevance threshold (0.28), the pipeline returns an insufficient-evidence response without invoking the LLM.

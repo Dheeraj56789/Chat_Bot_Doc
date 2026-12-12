@@ -1,0 +1,1 @@
+"""DocuMind RAG evaluation module."""

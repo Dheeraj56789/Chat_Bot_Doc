@@ -1,0 +1,148 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: documind-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_strong_root_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-documind}
+      MYSQL_USER: ${MYSQL_USER:-documind_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change_me_strong_db_password}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - documind_internal
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-change_me_strong_root_password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: documind-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - documind_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  chromadb:
+    image: chromadb/chroma:1.0.0
+    container_name: documind-chromadb
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /chroma/chroma
+      ANONYMIZED_TELEMETRY: "FALSE"
+      CHROMA_SERVER_AUTHN_CREDENTIALS: ${CHROMA_AUTH_TOKEN:-change_me_internal_chroma_token}
+      CHROMA_SERVER_AUTHN_PROVIDER: chromadb.auth.token_authn.TokenAuthenticationServerProvider
+    volumes:
+      - chroma_data:/chroma/chroma
+    # Kept strictly on internal Docker network (not exposed on host ports)
+    networks:
+      - documind_internal
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  backend:
+    image: documind-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: documind-backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-documind}
+      MYSQL_USER: ${MYSQL_USER:-documind_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change_me_strong_db_password}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      CHROMA_AUTH_TOKEN: ${CHROMA_AUTH_TOKEN:-change_me_internal_chroma_token}
+      UPLOAD_DIRECTORY: /app/storage/uploads
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - uploaded_docs:/app/storage/uploads
+    networks:
+      - documind_internal
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  worker:
+    image: documind-app:latest
+    container_name: documind-worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--beat", "--loglevel=info", "--concurrency=2"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-documind}
+      MYSQL_USER: ${MYSQL_USER:-documind_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change_me_strong_db_password}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      CHROMA_AUTH_TOKEN: ${CHROMA_AUTH_TOKEN:-change_me_internal_chroma_token}
+      UPLOAD_DIRECTORY: /app/storage/uploads
+    volumes:
+      - uploaded_docs:/app/storage/uploads
+    networks:
+      - documind_internal
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+volumes:
+  mysql_data:
+  redis_data:
+  chroma_data:
+  uploaded_docs:
+
+networks:
+  documind_internal:
+    driver: bridge
