@@ -265,7 +265,7 @@ def client(
     )
     monkeypatch.setattr(
         "app.services.rag_service.RagGenerationService._build_llm",
-        lambda self, streaming=False: (fake_llm, "mock-gemini-4-hydrogen"),
+        lambda self, streaming=False, model_override=None: (fake_llm, "mock-gemini-4-hydrogen"),
     )
 
     with TestClient(app) as c:

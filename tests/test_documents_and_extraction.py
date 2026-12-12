@@ -140,3 +140,35 @@ def test_upload_signature_validation_and_duplicate_detection(client: TestClient)
     assert up2.status_code == 202
     assert len(up2.json()["uploaded"]) == 0
     assert len(up2.json()["duplicates"]) == 1
+
+
+def test_multifile_upload_failure_cleans_up_earlier_saved_files(
+    client: TestClient,
+    temp_upload_dir: Path,
+):
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "cleanup@example.com", "full_name": "Cleanup", "password": "Password123!"},
+    )
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "cleanup@example.com", "password": "Password123!"},
+    )
+    csrf = login.json()["csrf_token"]
+    ws_id = client.get("/api/v1/workspaces").json()["items"][0]["id"]
+
+    before_files = set(temp_upload_dir.iterdir())
+    # File 1 is valid TXT, File 2 is invalid fake PDF -> entire batch aborts and must not orphan File 1
+    res = client.post(
+        "/api/v1/documents/upload",
+        headers={"X-CSRF-Token": csrf},
+        data={"workspace_id": ws_id},
+        files=[
+            ("files", ("good.txt", b"Valid text content.", "text/plain")),
+            ("files", ("bad.pdf", b"Not a real PDF header", "application/pdf")),
+        ],
+    )
+    assert res.status_code == 400
+    after_files = set(temp_upload_dir.iterdir())
+    assert after_files == before_files
+

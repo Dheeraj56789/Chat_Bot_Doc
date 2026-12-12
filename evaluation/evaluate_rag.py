@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 from typing import Any
 
 import numpy as np
@@ -172,6 +173,7 @@ def run_evaluation(
     mode: str = "offline",
     top_k: int = 4,
     use_ragas: bool = False,
+    delay_seconds: float = 0.0,
 ) -> dict[str, Any]:
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
@@ -297,12 +299,26 @@ def run_evaluation(
                 use_hybrid=True,
                 use_reranker=False,
             )
-            gen = rag_svc.generate_answer(
-                question=question,
-                context_blocks=ret.context_blocks,
-                citations=ret.citations,
-                history_messages=[],
-            )
+            try:
+                gen = rag_svc.generate_answer(
+                    question=question,
+                    context_blocks=ret.context_blocks,
+                    citations=ret.citations,
+                    history_messages=[],
+                )
+            except Exception:
+                if mode == "live":
+                    time.sleep(62.0)
+                    gen = rag_svc.generate_answer(
+                        question=question,
+                        context_blocks=ret.context_blocks,
+                        citations=ret.citations,
+                        history_messages=[],
+                    )
+                else:
+                    raise
+            if delay_seconds > 0 and not ret.insufficient_evidence:
+                time.sleep(delay_seconds)
 
             retrieved_docs = [c.filename for c in ret.citations]
             if answerable:
@@ -412,6 +428,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=["offline", "live"], default="offline")
     parser.add_argument("--top-k", type=int, default=4)
     parser.add_argument("--use-ragas", action="store_true")
+    parser.add_argument("--delay-seconds", type=float, default=0.0)
     args = parser.parse_args()
 
     base = Path(__file__).resolve().parent
@@ -421,6 +438,7 @@ def main() -> int:
         mode=args.mode,
         top_k=args.top_k,
         use_ragas=args.use_ragas,
+        delay_seconds=args.delay_seconds if args.delay_seconds > 0 else (3.5 if args.mode == "live" else 0.0),
     )
     print(json.dumps(report, indent=2))
     return 0

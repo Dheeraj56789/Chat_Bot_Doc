@@ -1,0 +1,17 @@
+﻿{
+  "mode": "live",
+  "top_k": 4,
+  "metrics": {
+    "total_questions": 28,
+    "answerable_questions": 24,
+    "unanswerable_questions": 4,
+    "recall_at_k": 1.0,
+    "precision_at_k": 0.5729,
+    "mrr": 0.9792,
+    "context_relevance": 0.5885,
+    "answer_faithfulness": 0.6346,
+    "answer_relevance": 0.9833,
+    "citation_correctness": 1.0,
+    "unsupported_answer_accuracy": 1.0
+  }
+}

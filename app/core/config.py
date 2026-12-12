@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(default="")
     gemini_chat_model: str = Field(default="gemini-4-hydrogen")
     gemini_fallback_chat_models: str = Field(
-        default="gemini-2.5-flash,gemini-2.0-flash,gemini-1.5-flash"
+        default="gemini-2.5-flash,gemini-2.5-flash-lite,gemini-3-flash-preview"
     )
     gemini_embedding_model: str = Field(default="gemini-embedding-2")
     gemini_fallback_embedding_model: str = Field(default="gemini-embedding-001")

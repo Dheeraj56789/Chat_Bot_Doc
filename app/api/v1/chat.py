@@ -257,6 +257,7 @@ async def chat_stream(
     conv_id = conversation.id
     conv_title = conversation.title
     user_msg_id = user_msg.id
+    owner_id = current_user.id
     summary_context = conversation.summary_context
 
     retrieval = RetrievalService().retrieve(
@@ -332,7 +333,7 @@ async def chat_stream(
                 assistant_msg = Message(
                     id=new_uuid(),
                     conversation_id=conv_id,
-                    owner_id=current_user.id,
+                    owner_id=owner_id,
                     role=MessageRole.ASSISTANT,
                     content=final_text or "(Generation stopped before output was received.)",
                     source_citations=serialized_citations,

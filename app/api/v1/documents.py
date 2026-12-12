@@ -1,5 +1,6 @@
 """Document upload, listing, search, status, preview, reindex, and deletion endpoints."""
 
+import logging
 import math
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
@@ -7,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_owned_document
-from app.core.exceptions import DocuMindError, ResourceNotFoundError
+from app.core.exceptions import DocuMindError, ExternalServiceError, ResourceNotFoundError
 from app.db.base import new_uuid
 from app.db.models import (
     Document,
@@ -34,6 +35,7 @@ from app.services.storage_service import delete_stored_file, save_validated_uplo
 from app.services.vector_service import ChromaVectorService
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/upload", response_model=DocumentUploadResult, status_code=status.HTTP_202_ACCEPTED)
@@ -60,72 +62,81 @@ async def upload_documents(
     uploaded_docs: list[Document] = []
     duplicates: list[dict] = []
     created_jobs: list[IngestionJob] = []
+    newly_saved_files: list[str] = []
 
-    for upload in files:
-        validated = await save_validated_upload(upload)
-        existing = db.scalar(
-            select(Document).where(
-                Document.workspace_id == workspace.id,
-                Document.owner_id == current_user.id,
-                Document.file_sha256 == validated.file_sha256,
-                Document.status != DocumentStatus.DELETING,
+    try:
+        for upload in files:
+            validated = await save_validated_upload(upload)
+            newly_saved_files.append(validated.stored_filename)
+            existing = db.scalar(
+                select(Document).where(
+                    Document.workspace_id == workspace.id,
+                    Document.owner_id == current_user.id,
+                    Document.file_sha256 == validated.file_sha256,
+                    Document.status != DocumentStatus.DELETING,
+                )
             )
-        )
-        if existing is not None:
-            delete_stored_file(validated.stored_filename)
-            duplicates.append(
-                {
+            if existing is not None:
+                delete_stored_file(validated.stored_filename)
+                newly_saved_files.remove(validated.stored_filename)
+                duplicates.append(
+                    {
+                        "filename": validated.original_filename,
+                        "existing_document_id": existing.id,
+                        "existing_filename": existing.original_filename,
+                        "status": existing.status.value,
+                    }
+                )
+                continue
+
+            doc_id = new_uuid()
+            doc = Document(
+                id=doc_id,
+                workspace_id=workspace.id,
+                owner_id=current_user.id,
+                original_filename=validated.original_filename,
+                stored_filename=validated.stored_filename,
+                file_extension=validated.file_extension,
+                mime_type=validated.mime_type,
+                file_size_bytes=validated.file_size_bytes,
+                file_sha256=validated.file_sha256,
+                status=DocumentStatus.UPLOADED,
+                progress_percent=0,
+            )
+            job = IngestionJob(
+                id=new_uuid(),
+                document_id=doc_id,
+                workspace_id=workspace.id,
+                owner_id=current_user.id,
+                job_type="ingest",
+                idempotency_key=f"ingest:{doc_id}:v1",
+                status=IngestionStatus.PENDING,
+                outbox_dispatched=False,
+            )
+            db.add(doc)
+            db.add(job)
+            record_audit_log(
+                db,
+                action="document.uploaded",
+                resource_type="document",
+                owner_id=current_user.id,
+                resource_id=doc_id,
+                ip_address=request.client.host if request.client else None,
+                details={
                     "filename": validated.original_filename,
-                    "existing_document_id": existing.id,
-                    "existing_filename": existing.original_filename,
-                    "status": existing.status.value,
-                }
+                    "workspace_id": workspace.id,
+                    "size_bytes": validated.file_size_bytes,
+                },
             )
-            continue
+            uploaded_docs.append(doc)
+            created_jobs.append(job)
 
-        doc_id = new_uuid()
-        doc = Document(
-            id=doc_id,
-            workspace_id=workspace.id,
-            owner_id=current_user.id,
-            original_filename=validated.original_filename,
-            stored_filename=validated.stored_filename,
-            file_extension=validated.file_extension,
-            mime_type=validated.mime_type,
-            file_size_bytes=validated.file_size_bytes,
-            file_sha256=validated.file_sha256,
-            status=DocumentStatus.UPLOADED,
-            progress_percent=0,
-        )
-        job = IngestionJob(
-            id=new_uuid(),
-            document_id=doc_id,
-            workspace_id=workspace.id,
-            owner_id=current_user.id,
-            job_type="ingest",
-            idempotency_key=f"ingest:{doc_id}:v1",
-            status=IngestionStatus.PENDING,
-            outbox_dispatched=False,
-        )
-        db.add(doc)
-        db.add(job)
-        record_audit_log(
-            db,
-            action="document.uploaded",
-            resource_type="document",
-            owner_id=current_user.id,
-            resource_id=doc_id,
-            ip_address=request.client.host if request.client else None,
-            details={
-                "filename": validated.original_filename,
-                "workspace_id": workspace.id,
-                "size_bytes": validated.file_size_bytes,
-            },
-        )
-        uploaded_docs.append(doc)
-        created_jobs.append(job)
-
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        for stored_name in newly_saved_files:
+            delete_stored_file(stored_name)
+        raise
     for doc in uploaded_docs:
         db.refresh(doc)
 
@@ -327,9 +338,11 @@ def delete_document(
                 owner_id=owner_id,
                 workspace_id=ws_id,
             )
-        except Exception:
-            # Never leave orphan DB state blocked if Chroma was temporarily offline; log audit
-            pass
+        except Exception as exc:
+            logger.error("Failed deleting vectors before DB removal for doc=%s: %s", doc_id, exc)
+            raise ExternalServiceError(
+                "Vector database unavailable; document deletion aborted to preserve index consistency."
+            ) from exc
 
     delete_stored_file(stored_filename)
     db.delete(document)

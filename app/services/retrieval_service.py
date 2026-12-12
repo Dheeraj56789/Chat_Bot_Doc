@@ -357,6 +357,7 @@ class RetrievalService:
             )
             candidates = self._reciprocal_rank_fusion(dense_hits, bm25_hits) if bm25_hits else dense_hits
         else:
+            bm25_hits = []
             candidates = dense_hits
 
         if not candidates:
@@ -374,6 +375,11 @@ class RetrievalService:
         min_rel = self.settings.retrieval_min_relevance
         if task_mode in {"summarize", "compare", "key_points", "definitions", "faqs"}:
             min_rel = min(min_rel, 0.15)
+        elif len(query_vector) >= 512 and not bm25_hits:
+            # High-dimensional dense embeddings (e.g. gemini-embedding-2, 3072d) exhibit a
+            # ~0.55-0.63 cosine baseline on unrelated English text; require stronger dense
+            # confidence when lexical BM25 finds zero matching chunks.
+            min_rel = max(min_rel, 0.72)
 
         relevant = [h for h in candidates if h.score >= min_rel]
         if not relevant:

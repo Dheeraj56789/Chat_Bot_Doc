@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 import logging
 import os
+import time
 from typing import Any
 
 from google import genai
@@ -65,6 +66,16 @@ class GeminiModelResolver:
     def __init__(self) -> None:
         self._cached_model: str | None = None
         self._checked_key_hash: str | None = None
+        self._cooldowns: dict[str, float] = {}
+
+    def mark_cooldown(self, model_name: str, exc: Exception) -> None:
+        msg = str(exc).lower()
+        seconds = 900.0 if "perday" in msg or "requestsperday" in msg else 60.0
+        self._cooldowns[model_name.removeprefix("models/")] = time.monotonic() + seconds
+
+    def is_cooled_down(self, model_name: str) -> bool:
+        until = self._cooldowns.get(model_name.removeprefix("models/"), 0.0)
+        return time.monotonic() < until
 
     def resolve_chat_model(self, api_key: str) -> str:
         settings = get_settings()
@@ -163,7 +174,7 @@ class RagGenerationService:
         self.settings = get_settings()
         self._llm_override = llm_override
 
-    def _build_llm(self, streaming: bool = False) -> tuple[Any, str]:
+    def _build_llm(self, streaming: bool = False, model_override: str | None = None) -> tuple[Any, str]:
         if self._llm_override is not None:
             return self._llm_override, self.settings.gemini_chat_model
 
@@ -173,16 +184,30 @@ class RagGenerationService:
                 "Gemini API key is not configured. Set GEMINI_API_KEY or GOOGLE_API_KEY."
             )
         os.environ.setdefault("GOOGLE_API_KEY", api_key)
-        model_name = model_resolver.resolve_chat_model(api_key)
+        model_name = (model_override or model_resolver.resolve_chat_model(api_key)).removeprefix("models/")
         llm = ChatGoogleGenerativeAI(
             model=model_name,
             google_api_key=api_key,
             temperature=0.15,
             timeout=self.settings.gemini_request_timeout_seconds,
-            max_retries=self.settings.gemini_max_retries,
+            max_retries=0 if self.settings.fallback_chat_models_list else self.settings.gemini_max_retries,
             streaming=streaming,
         )
         return llm, model_name
+
+    def _candidate_models(self, primary_model: str) -> list[str]:
+        if self._llm_override is not None:
+            return [primary_model]
+        ordered = [primary_model, *[m.removeprefix("models/") for m in self.settings.fallback_chat_models_list]]
+        seen: set[str] = set()
+        deduped = [m for m in ordered if m and not (m in seen or seen.add(m))]
+        active = [m for m in deduped if not model_resolver.is_cooled_down(m)]
+        return active or deduped
+
+    @staticmethod
+    def _is_fallback_worthy(exc: Exception) -> bool:
+        msg = str(exc).lower()
+        return any(tok in msg for tok in ("429", "resource_exhausted", "quota", "rate limit", "not found", "404"))
 
     def _build_prompt(self) -> ChatPromptTemplate:
         return ChatPromptTemplate.from_messages(
@@ -217,9 +242,8 @@ class RagGenerationService:
                 insufficient_evidence=True,
             )
 
-        llm, model_name = self._build_llm(streaming=False)
+        llm, primary_model = self._build_llm(streaming=False)
         prompt = self._build_prompt()
-        chain = prompt | llm
 
         history = build_chat_history(history_messages, self.settings.conversation_history_window)
         payload = {
@@ -230,19 +254,43 @@ class RagGenerationService:
             "question": question,
         }
 
-        try:
-            response = chain.invoke(payload)
-        except Exception as exc:
-            logger.error("Gemini RAG generation failed: %s", exc)
+        response = None
+        used_model = primary_model
+        last_exc: Exception | None = None
+        candidates = self._candidate_models(primary_model)
+        for idx, cand_model in enumerate(candidates):
+            try:
+                cur_llm = (
+                    llm
+                    if idx == 0 and cand_model == primary_model
+                    else self._build_llm(streaming=False, model_override=cand_model)[0]
+                )
+                chain = prompt | cur_llm
+                response = chain.invoke(payload)
+                used_model = cand_model
+                break
+            except Exception as exc:
+                last_exc = exc
+                if idx < len(candidates) - 1 and self._is_fallback_worthy(exc):
+                    model_resolver.mark_cooldown(cand_model, exc)
+                    logger.warning("Gemini model '%s' hit quota/availability error; trying fallback.", cand_model)
+                    continue
+                logger.error("Gemini RAG generation failed on model '%s': %s", cand_model, exc)
+                raise ExternalServiceError(
+                    "The AI language model failed to generate a response. Please try again."
+                ) from exc
+
+        if response is None:
+            logger.error("All Gemini candidate models failed: %s", last_exc)
             raise ExternalServiceError(
                 "The AI language model failed to generate a response. Please try again."
-            ) from exc
+            ) from last_exc
 
         text = _extract_text_from_chunk(response).strip()
         p_tok, c_tok, t_tok = _extract_usage(response)
         return GeneratedAnswer(
             content=text or INSUFFICIENT_EVIDENCE_MESSAGE,
-            model_name=model_name,
+            model_name=used_model,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
             total_tokens=t_tok,
@@ -277,9 +325,8 @@ class RagGenerationService:
             }
             return
 
-        llm, model_name = self._build_llm(streaming=True)
+        llm, primary_model = self._build_llm(streaming=True)
         prompt = self._build_prompt()
-        chain = prompt | llm
         history = build_chat_history(history_messages, self.settings.conversation_history_window)
         payload = {
             "history": history,
@@ -290,28 +337,55 @@ class RagGenerationService:
         }
 
         p_tok = c_tok = t_tok = None
-        try:
-            async for chunk in chain.astream(payload):
-                delta = _extract_text_from_chunk(chunk)
-                if delta:
-                    yield {"event": "token", "data": {"text": delta}}
-                u_p, u_c, u_t = _extract_usage(chunk)
-                if u_p is not None:
-                    p_tok = u_p
-                if u_c is not None:
-                    c_tok = u_c
-                if u_t is not None:
-                    t_tok = u_t
-        except Exception as exc:
-            logger.error("Gemini SSE stream failed: %s", exc)
+        used_model = primary_model
+        candidates = self._candidate_models(primary_model)
+        streamed_ok = False
+        last_exc: Exception | None = None
+
+        for idx, cand_model in enumerate(candidates):
+            emitted_any = False
+            try:
+                cur_llm = (
+                    llm
+                    if idx == 0 and cand_model == primary_model
+                    else self._build_llm(streaming=True, model_override=cand_model)[0]
+                )
+                chain = prompt | cur_llm
+                async for chunk in chain.astream(payload):
+                    delta = _extract_text_from_chunk(chunk)
+                    if delta:
+                        emitted_any = True
+                        yield {"event": "token", "data": {"text": delta}}
+                    u_p, u_c, u_t = _extract_usage(chunk)
+                    if u_p is not None:
+                        p_tok = u_p
+                    if u_c is not None:
+                        c_tok = u_c
+                    if u_t is not None:
+                        t_tok = u_t
+                used_model = cand_model
+                streamed_ok = True
+                break
+            except Exception as exc:
+                last_exc = exc
+                if not emitted_any and idx < len(candidates) - 1 and self._is_fallback_worthy(exc):
+                    model_resolver.mark_cooldown(cand_model, exc)
+                    logger.warning("Gemini stream model '%s' hit quota/availability error; trying fallback.", cand_model)
+                    continue
+                logger.error("Gemini SSE stream failed on model '%s': %s", cand_model, exc)
+                raise ExternalServiceError(
+                    "Streaming response interrupted due to AI provider error."
+                ) from exc
+
+        if not streamed_ok:
             raise ExternalServiceError(
                 "Streaming response interrupted due to AI provider error."
-            ) from exc
+            ) from last_exc
 
         yield {
             "event": "complete",
             "data": {
-                "model_name": model_name,
+                "model_name": used_model,
                 "prompt_tokens": p_tok,
                 "completion_tokens": c_tok,
                 "total_tokens": t_tok,

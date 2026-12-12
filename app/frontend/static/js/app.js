@@ -492,6 +492,7 @@ function renderSidebar() {
     class: "sidebar-select",
     "aria-label": "Active Workspace",
     onChange: async (e) => {
+      if (state.isStreaming) state.abortController?.abort();
       state.activeWorkspaceId = e.target.value;
       state.activeConversationId = null;
       state.activeMessages = [];
@@ -563,6 +564,7 @@ function renderSidebar() {
       style: "width:100%;",
       text: "+ New Chat",
       onClick: () => {
+        if (state.isStreaming) state.abortController?.abort();
         state.activeConversationId = null;
         state.activeMessages = [];
         state.activeCitations = [];
@@ -998,7 +1000,7 @@ function renderWorkspacesPage() {
     },
     [
       el("h3", { style: "margin-top:0;", text: "Create New Workspace" }),
-      el("div", { style: "display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;" }, [
+      el("div", { class: "ws-create-grid" }, [
         el("div", { class: "form-group", style: "margin:0;" }, [
           el("label", { class: "form-label", text: "Name" }),
           nameInput,
@@ -1148,13 +1150,18 @@ function renderChatPage() {
             text: "Clear Chat",
             onClick: async () => {
               if (!confirm("Clear all messages in this conversation?")) return;
-              await apiFetch(`/api/v1/conversations/${state.activeConversationId}`, {
-                method: "PATCH",
-                body: JSON.stringify({ clear_messages: true }),
-              });
-              state.activeMessages = [];
-              state.activeCitations = [];
-              render();
+              try {
+                await apiFetch(`/api/v1/conversations/${state.activeConversationId}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ clear_messages: true }),
+                });
+                state.activeMessages = [];
+                state.activeCitations = [];
+                showToast("Conversation cleared.", "info");
+                render();
+              } catch (err) {
+                showToast(err.message || "Failed to clear conversation", "error");
+              }
             },
           })
         : null,
@@ -1221,9 +1228,18 @@ function renderChatPage() {
             el("div", { class: "typing-dots" }, [el("span"), el("span"), el("span")])
           );
         } else {
-          renderSafeMarkdown(bubble, msg.content, msg.source_citations || [], (cit) =>
+          if (msg.insufficient_evidence) {
+            bubble.appendChild(
+              el("div", { style: "margin-bottom:8px;" }, [
+                el("span", { class: "badge badge-processing", text: "Insufficient Evidence" }),
+              ])
+            );
+          }
+          const mdHost = el("div");
+          renderSafeMarkdown(mdHost, msg.content, msg.source_citations || [], (cit) =>
             openDocumentPreview(cit.document_id, cit)
           );
+          bubble.appendChild(mdHost);
         }
 
         if (msg.source_citations?.length) {
@@ -1551,13 +1567,18 @@ function renderHistoryPage() {
                     class: "btn btn-primary",
                     text: "Save",
                     onClick: async () => {
-                      await apiFetch(`/api/v1/conversations/${c.id}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ title: inp.value.trim() }),
-                      });
-                      closeModal();
-                      await loadConversations();
-                      render();
+                      try {
+                        await apiFetch(`/api/v1/conversations/${c.id}`, {
+                          method: "PATCH",
+                          body: JSON.stringify({ title: inp.value.trim() }),
+                        });
+                        closeModal();
+                        await loadConversations();
+                        showToast("Conversation renamed.", "success");
+                        render();
+                      } catch (err) {
+                        showToast(err.message || "Rename failed", "error");
+                      }
                     },
                   }),
                 ]);
@@ -1568,6 +1589,11 @@ function renderHistoryPage() {
               href: `/api/v1/conversations/${c.id}/export?format=markdown`,
               text: "Export MD",
             }),
+            el("a", {
+              class: "btn btn-ghost btn-sm",
+              href: `/api/v1/conversations/${c.id}/export?format=json`,
+              text: "Export JSON",
+            }),
             el("button", {
               type: "button",
               class: "btn btn-ghost btn-sm",
@@ -1575,13 +1601,18 @@ function renderHistoryPage() {
               text: "Delete",
               onClick: async () => {
                 if (!confirm(`Delete conversation "${c.title}"?`)) return;
-                await apiFetch(`/api/v1/conversations/${c.id}`, { method: "DELETE" });
-                if (state.activeConversationId === c.id) {
-                  state.activeConversationId = null;
-                  state.activeMessages = [];
+                try {
+                  await apiFetch(`/api/v1/conversations/${c.id}`, { method: "DELETE" });
+                  if (state.activeConversationId === c.id) {
+                    state.activeConversationId = null;
+                    state.activeMessages = [];
+                  }
+                  await loadConversations();
+                  showToast("Conversation deleted.", "success");
+                  render();
+                } catch (err) {
+                  showToast(err.message || "Delete failed", "error");
                 }
-                await loadConversations();
-                render();
               },
             }),
           ]),
@@ -1660,7 +1691,7 @@ function renderAnalyticsPage() {
         el("div", { class: "stat-value", text: String(val) }),
       ])
     )),
-    el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px;" }, [
+    el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;" }, [
       el("div", { class: "card table-wrap" }, [
         el("h3", { style: "margin-top:0;", text: "Most Cited Documents" }),
         a.most_used_documents.length
